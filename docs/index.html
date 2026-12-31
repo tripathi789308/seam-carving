@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Seam Carving</title>
+<meta name="claude:search" content="A photo resizing tool that uses seam carving, also called content-aware scaling. Drag the edge of a photo to make it narrower, wider, shorter or taller while the subject keeps its shape. Paint areas to keep or erase, compare with squeezing and cropping, and step through the algorithm seam by seam.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Resize photos in your browser without squashing or cropping the subject.">
+<style>
+@font-face{font-family:Anybody;src:url(fonts/anybody.woff2) format("woff2");font-weight:100 900;font-stretch:50% 150%;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url(fonts/hanken-grotesk.woff2) format("woff2");font-weight:100 900;font-display:swap}
+/* Light theme only. The two hero colours are pale tints of the open photo, above and below its horizon.
+   The headline is set in a variable-width face and is stretched to the same percentage as the photo. */
+:root{color-scheme:only light;--ink:#15122b;--paper:#fff;--line:#d5d3e2;--soft:#f3f2fa;--mute:#55516f;
+--seam:#ffe500;--top:#d9e2ed;--low:#efd9cd;--stretch:100%}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Anybody,"Hanken Grotesk",sans-serif;font-weight:800;line-height:1.05;margin:0;letter-spacing:-.01em}
+h2{font-size:clamp(30px,4.4vw,46px);text-wrap:balance}p{margin:0;max-width:66ch}
+.wrap{width:min(1240px,100% - 32px);margin-inline:auto}section{padding-block:clamp(48px,7vw,88px)}
+button,input,select{font:inherit;color:inherit}canvas{display:block}
+button,.btn{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:4px;background:var(--paper);color:var(--ink);cursor:pointer;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:hover:not(:disabled){border-color:var(--ink)}button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.main{background:var(--seam);color:#15122b;border-color:var(--seam)}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px var(--paper)}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink);cursor:pointer}[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{--split:60%;padding-block:0 40px;color:var(--ink);background:linear-gradient(to bottom,var(--top) var(--split),var(--low) var(--split))}
+.hero nav{display:flex;flex-wrap:wrap;gap:0 24px;align-items:center;padding-block:10px}
+.hero nav a{color:inherit;text-decoration:none;min-height:44px;display:inline-flex;align-items:center;font-weight:500}
+.hero nav a:hover{text-decoration:underline;text-underline-offset:4px}
+.hero nav a:first-child{font-weight:700;margin-right:auto}
+h1{font-size:clamp(30px,5vw,52px);font-stretch:var(--stretch);white-space:nowrap;margin-block:14px 24px}
+.tool{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+.stage{position:relative;touch-action:pan-y}
+.ghost{position:absolute;left:0;top:0;outline:1.5px dashed var(--ink);outline-offset:-1px;opacity:.55;pointer-events:none}
+.pic{position:relative;width:max-content}.pic canvas{border-radius:0}
+#over{position:absolute;inset:0;pointer-events:none}
+.paint #over{pointer-events:auto;touch-action:none;cursor:crosshair}
+.grip{position:absolute;padding:0;min-height:0;border:0;background:none;touch-action:none;border-radius:4px}
+.grip::before{content:"";position:absolute;background:var(--seam);border:2px solid #15122b;border-radius:4px}
+#gx{right:-22px;top:0;bottom:22px;width:44px;cursor:ew-resize}#gx::before{left:14px;width:16px;top:calc(50% - 34px);height:68px}
+#gy{bottom:-22px;left:0;right:22px;height:44px;cursor:ns-resize}#gy::before{top:14px;height:16px;left:calc(50% - 34px);width:68px}
+#gxy{right:-22px;bottom:-22px;width:44px;height:44px;cursor:nwse-resize}#gxy::before{inset:11px}
+.paint .grip,.busy .grip{display:none}
+.drop .stage{outline:4px solid var(--seam);outline-offset:6px}
+#status{color:var(--ink);margin-top:32px;font-weight:500;min-height:1.55em;font-variant-numeric:tabular-nums}
+.panel{background:var(--paper);color:var(--ink);padding:18px;border-radius:6px;display:grid;gap:16px}
+.panel fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}.panel legend,.lab{font-weight:600;font-size:15px;padding:0;margin-bottom:6px}
+.shots{display:grid;grid-template-columns:repeat(3,1fr) 1.35fr;gap:8px}
+.shots button{padding:0;height:56px;overflow:hidden;border-width:2px}.shots img{width:100%;height:100%;object-fit:cover;display:block}
+.shots button[aria-pressed=true]{outline:3px solid var(--seam);outline-offset:0;border-color:#15122b}
+.shots .main{padding:4px;line-height:1.15}
+.size{display:grid;grid-template-columns:1fr 1fr;gap:8px}.size label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:4px;padding-left:12px}
+.size span{flex:none;color:var(--mute);font-size:15px}.size input{border:0;background:none;width:100%;min-height:42px;font-weight:600;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}.row button{padding:8px 4px;font-size:15px}
+.brush{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}.hint{color:var(--mute);font-size:15px;line-height:1.4}
+#detail{min-height:44px;width:100%;border:1px solid var(--line);border-radius:4px;background:var(--paper);padding:0 10px}
+@media(max-width:900px){.tool{grid-template-columns:minmax(0,1fr)}.panel{margin-inline:-6px}}
+@media(max-width:560px){.hero nav{gap:0 18px}.hero nav a:first-child{width:100%}h1{font-size:clamp(25px,7.6vw,40px)}}
+</style>
+<header class="hero" id="tool"><div class="wrap">
+  <nav aria-label="Main"><a href="#tool">Seam Carving</a><a href="#compare">Compare</a><a href="#how">How it works</a><a href="#python">Python version</a></nav>
+  <h1>Resize the photo,<br>keep <span id="keep">the camels</span></h1>
+  <div class="tool busy" id="tl">
+    <div>
+      <div class="stage" id="stage">
+        <div class="ghost" id="ghost"></div>
+        <div class="pic" id="pic">
+          <canvas id="cv" role="img" aria-label="The photo at its new size"></canvas><canvas id="over"></canvas>
+          <button class="grip" id="gx" role="slider" aria-label="Width" aria-orientation="horizontal"></button>
+          <button class="grip" id="gy" role="slider" aria-label="Height" aria-orientation="vertical"></button>
+          <button class="grip" id="gxy" aria-label="Width and height, use the arrow keys"></button>
+        </div>
+      </div>
+      <p id="status" role="status">Loading photo</p>
+    </div>
+    <div class="panel">
+      <div class="shots" id="shots"><button class="main" id="open">Open photo</button></div>
+      <input type="file" id="file" accept="image/*" hidden>
+      <fieldset><legend>New size</legend>
+        <div class="size"><label><span>Width</span><input id="w" inputmode="numeric" autocomplete="off"></label><label><span>Height</span><input id="h" inputmode="numeric" autocomplete="off"></label></div>
+        <div class="row" id="shapes"></div>
+      </fieldset>
+      <fieldset><legend>Drag on the photo to</legend>
+        <div class="row" id="modes"><button data-m="size" aria-pressed="true">Resize</button><button data-m="keep" aria-pressed="false">Keep</button><button data-m="erase" aria-pressed="false">Erase</button></div>
+        <div id="paintbox" hidden>
+          <p class="hint" id="painthint"></p>
+          <label class="brush"><span class="hint">Brush</span><input type="range" id="brush" min="8" max="120" value="36"></label>
+          <div class="row"><button class="main" id="apply"></button><button id="clear">Clear paint</button></div>
+        </div>
+      </fieldset>
+      <fieldset><legend>Show</legend>
+        <div class="row" id="views"><button data-v="photo" aria-pressed="true">Photo</button><button data-v="seams" aria-pressed="false">Seams</button><button data-v="cost" aria-pressed="false">Join cost</button></div>
+      </fieldset>
+      <label id="detailbox" hidden><span class="lab">Working size</span><select id="detail"><option value="1000">Up to 1000 px, fastest</option><option value="1600">Up to 1600 px</option><option value="2400">Up to 2400 px, slowest</option></select></label>
+      <div class="row"><button id="undo" disabled>Undo erase</button><button id="reset">Reset size</button></div>
+      <button class="main" id="save">Download photo</button>
+    </div>
+  </div>
+</div></header>
+
+<style>
+#compare .grid{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(0,1fr);gap:28px;margin-top:28px;align-items:start}
+.wipe{background:var(--soft);display:grid;justify-items:center;padding:20px 20px 14px}
+.wipe .in{position:relative;width:max-content;max-width:100%}.wipe canvas{max-width:100%;height:auto}
+#wb{position:absolute;inset:0;width:100%;height:100%;clip-path:inset(0 0 0 var(--at,50%))}
+.wipe .in::after{content:"";position:absolute;top:0;bottom:0;left:calc(var(--at,50%) - 2px);width:4px;background:var(--seam)}
+.ends{max-width:100%}.names{display:flex;justify-content:space-between;font-weight:600}
+#picks{display:grid;gap:14px}#picks button{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr;justify-items:start;gap:4px 16px;text-align:left;padding:12px;font-weight:400}#picks canvas{grid-row:span 2}#picks .hint{align-self:start}
+#picks button b{font-size:18px}#picks canvas{max-width:190px;max-height:190px}
+#picks button[aria-pressed=true]{background:var(--soft);color:var(--ink);outline:3px solid var(--seam);border-color:var(--ink)}
+@media(max-width:800px){#compare .grid{grid-template-columns:minmax(0,1fr)}#picks{grid-template-columns:1fr 1fr}#picks button{grid-template:auto auto 1fr/1fr}#picks canvas{grid-row:auto;max-width:100%;max-height:150px}}
+</style>
+<section id="compare"><div class="wrap">
+  <h2>The same size, three ways</h2>
+  <p style="margin-top:12px" id="cmptext"></p>
+  <div class="grid">
+    <div>
+      <div class="wipe"><div class="in" id="wipe"><canvas id="wa" role="img" aria-label="Seam carved photo"></canvas><canvas id="wb" role="img" aria-label="Comparison photo"></canvas></div>
+        <div class="ends" id="ends"><input type="range" id="at" min="0" max="100" value="50" aria-label="Move the divider between the two versions">
+        <div class="names"><span>Seam carved</span><span id="other">Squeezed</span></div></div></div>
+    </div>
+    <div id="picks">
+      <button data-c="squeeze" aria-pressed="true"><canvas id="sq"></canvas><b>Squeezed</b><span class="hint">Every part of the photo shrinks or stretches together, so the subject changes shape.</span></button>
+      <button data-c="crop" aria-pressed="false"><canvas id="cr"></canvas><b>Cropped</b><span class="hint">The subject keeps its shape, but whatever is outside the frame is lost.</span></button>
+    </div>
+  </div>
+</div></section>
+
+<style>
+#how{background:var(--soft)}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:20px}
+.steps figure{margin:0}.steps .f{background:#fff;overflow:hidden}.steps canvas{height:auto}
+.steps b{display:block;font-size:19px;margin-top:12px}.steps figcaption span{color:var(--mute)}
+.play{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin-top:28px}
+#pos{font-weight:600;font-variant-numeric:tabular-nums}
+@media(max-width:760px){.steps{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section id="how"><div class="wrap">
+  <h2>How it picks what to remove</h2>
+  <p style="margin-top:12px">A seam is a path one pixel wide from the top of the photo to the bottom. Removing one makes the photo a pixel narrower. The trick is to always remove the seam nobody will notice.</p>
+  <div class="play"><button class="main" id="play">Play</button><div><label for="n" id="pos">Seam 1</label><input type="range" id="n" min="0" max="100" value="0"></div></div>
+  <div class="steps">
+    <figure><div class="f"><canvas id="s1" role="img" aria-label="Photo with the next seam marked"></canvas></div><figcaption><b>Find the next seam</b><span>The yellow line is the least noticeable path left in the photo. It goes next.</span></figcaption></figure>
+    <figure><div class="f"><canvas id="s2" role="img" aria-label="Join cost map"></canvas></div><figcaption><b>Score every pixel</b><span>If a pixel goes, its left and right neighbours meet. Dark means they differ, so the join would show.</span></figcaption></figure>
+    <figure><div class="f"><canvas id="s3" role="img" aria-label="Running total map"></canvas></div><figcaption><b>Add up from the top</b><span>Each pixel adds its score to the cheapest route from the three pixels above. The seam starts at the palest point on the bottom row and climbs back up.</span></figcaption></figure>
+  </div>
+</div></section>
+
+<style>
+#python .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px}
+#python p+p{margin-top:12px}#python a{color:inherit;text-underline-offset:3px}
+pre{margin:0;align-self:start;background:var(--soft);padding:18px;overflow-x:auto;font:15px/1.7 ui-monospace,Menlo,Consolas,monospace;border-radius:4px}
+footer{background:var(--low);color:var(--ink);padding-block:36px}footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;justify-content:space-between}
+@media(max-width:760px){#python .grid{grid-template-columns:minmax(0,1fr);gap:24px}}
+</style>
+<section id="python"><div class="wrap grid">
+  <div><h2>The Python version</h2>
+    <p style="margin-top:16px">This page is the browser version of a Python project that does the same job with Streamlit, NumPy and OpenCV. Here, the search for seams runs in JavaScript on your own device, so photos are never uploaded.</p>
+    <p>The method comes from two papers: <a href="http://graphics.cs.cmu.edu/courses/15-463/2007_fall/hw/proj2/imret.pdf">Avidan and Shamir, 2007</a>, and <a href="http://www.merl.com/publications/docs/TR2008-064.pdf">Rubinstein, Shamir and Avidan, 2008</a>, which introduced the join cost used here.</p>
+    <p><a href="https://github.com/tripathi789308/seam-carving">See the source on GitHub</a></p></div>
+  <pre><code>git clone https://github.com/tripathi789308/seam-carving
+cd seam-carving
+pip install -r requirements.txt
+streamlit run seam-carving.py</code></pre>
+</div></section>
+<footer><div class="wrap"><span id="credit"></span></div></footer>
+
+<script src="samples.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const KEPT = 65535, MOST = .7, WIDEST = 1.5;
+
+/* ---------- state ---------- */
+let src = null;            // { w, h, px: Uint32Array } the photo being worked on
+let mask = null;           // Uint8Array: 0 none, 1 keep, 2 erase
+let maskDirty = false;
+let mapX = null, mapY = null;   // { order, found, key }
+let T = { w: 1, h: 1 };    // wanted size
+let out = null;            // { w, h, px } the current result
+let original = null;       // full-size bitmap of the open photo
+let name = 'photo', view = 'photo', mode = 'size', other = 'squeeze';
+let scale = 1, horizon = .5, level = .5, busy = true, undo = [], token = 0, demo = 0;
+
+/* ---------- worker ---------- */
+let worker = null, jobs = new Map(), jobId = 0;
+function startWorker() {
+  if (worker) worker.terminate();
+  jobs.clear();
+  const url = URL.createObjectURL(new Blob([`(${seamEngine})()`], { type: 'text/javascript' }));
+  worker = new Worker(url);
+  worker.onmessage = ({ data }) => {
+    const j = jobs.get(data.id);
+    if (!j) return;
+    if (data.order) { jobs.delete(data.id); j.done(data); } else j.seams && j.seams(data);
+  };
+  worker.onerror = () => say('Something went wrong while finding seams. Reload the page to try again.');
+}
+const find = (job, seams) => new Promise(done => {
+  const id = ++jobId;
+  jobs.set(id, { done, seams });
+  worker.postMessage({ id, job });
+});
+const bytes = px => new Uint8ClampedArray(px.buffer, px.byteOffset, px.length * 4);
+
+/* ---------- drawing a size from an order map ---------- */
+const mix = (a, b) => (((a & 0xfefefefe) >>> 1) + ((b & 0xfefefefe) >>> 1) | 0xff000000) >>> 0;
+function alongX(a, w, h, order, cut, blend) {        // cut > 0 narrower, cut < 0 wider
+  const n = w - cut, o = new a.constructor(n * h);
+  let p = 0;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    if (cut >= 0) { if (order[i] >= cut) o[p++] = a[i]; }
+    else { o[p++] = a[i]; if (order[i] < -cut) o[p++] = blend && x < w - 1 ? mix(a[i], a[i + 1]) : a[i]; }
+  }
+  return o;
+}
+function alongY(a, w, h, order, cut, blend) {
+  const n = h - cut, o = new a.constructor(w * n), row = new Uint32Array(w);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    if (cut >= 0) { if (order[i] >= cut) o[row[x]++ * w + x] = a[i]; }
+    else { o[row[x]++ * w + x] = a[i]; if (order[i] < -cut) o[row[x]++ * w + x] = blend && y < h - 1 ? mix(a[i], a[i + w]) : a[i]; }
+  }
+  return o;
+}
+function put(c, px, w, h) {
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  c.getContext('2d').putImageData(new ImageData(bytes(px), w, h), 0, 0);
+}
+
+/* ---------- cost maps, for the pictures only ---------- */
+const RAMP = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  const t = i / 255, stops = [[250, 250, 255], [176, 190, 232], [84, 78, 170], [24, 18, 66]];
+  const s = Math.min(2, t * 3 | 0), f = t * 3 - s, c = k => stops[s][k] + (stops[s + 1][k] - stops[s][k]) * f;
+  RAMP[i] = (255 << 24 | c(2) << 16 | c(1) << 8 | c(0)) >>> 0;
+}
+const YELLOW = 0xff00e5ff, RED = 0xff3c00e6;   // yellow on the photo, red on the pale maps
+function gray(px) {
+  const g = new Int32Array(px.length);
+  for (let i = 0; i < g.length; i++) { const p = px[i]; g[i] = ((p & 255) * 299 + (p >> 8 & 255) * 587 + (p >> 16 & 255) * 114) / 1000 | 0; }
+  return g;
+}
+function joinCost(g, w, h) {
+  const o = new Uint32Array(w * h);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++)
+    o[i] = RAMP[Math.min(255, Math.sqrt(Math.abs(g[x < w - 1 ? i + 1 : i] - g[x ? i - 1 : i]) / 110) * 255 | 0)];
+  return o;
+}
+function runningTotal(g, w, h) {
+  const m = new Float32Array(w * h), o = new Uint32Array(w * h);
+  let top = 1;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const a = g[x ? i - 1 : i], b = g[x < w - 1 ? i + 1 : i];
+    let best = 0;
+    if (y) {
+      const u = g[i - w];
+      best = m[i - w];
+      if (x) best = Math.min(best, m[i - w - 1] + Math.abs(u - a));
+      if (x < w - 1) best = Math.min(best, m[i - w + 1] + Math.abs(u - b));
+    }
+    m[i] = best + Math.abs(a - b);
+    if (m[i] > top) top = m[i];
+  }
+  for (let i = 0; i < o.length; i++) o[i] = RAMP[Math.sqrt(m[i] / top) * 255 | 0];
+  return o;
+}
+
+/* ---------- main picture ---------- */
+const say = t => { if ($('status').textContent !== t) $('status').textContent = t; };
+function fit() {
+  const sw = $('stage').clientWidth, room = sw < 600 ? 1.12 : 1.25;
+  scale = Math.min(sw / Math.max(src.w * room, T.w), clamp(innerHeight * .56, 250, 600) / src.h);
+}
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paintAll(); }); } }
+
+function paintAll() {
+  if (!src) return;
+  const cx = src.w - T.w, cy = src.h - T.h;
+  let px = src.px, w = src.w, h = src.h, ready = true;
+  if (cx && mapX) { px = alongX(px, w, h, mapX.order, cx, true); w = T.w; }
+  if (cy) {
+    if (mapY && mapY.key === T.w) { px = alongY(px, w, h, mapY.order, cy, true); h = T.h; }
+    else { ready = false; wantY(); }
+  }
+  out = { px, w, h, ready };
+
+  if (ready && cy) horizon = split(out).at; else if (!cy) horizon = level;
+
+  const c = $('cv'), whole = mode !== 'size' || view === 'seams' || busy;
+  if (whole) {
+    let show = src.px;
+    if (view === 'seams' && mode === 'size' && !busy) {
+      show = src.px.slice();
+      if (cx) for (let i = 0; i < show.length; i++) if (mapX.order[i] < Math.abs(cx)) show[i] = YELLOW;
+      if (cy && ready) {
+        let at = Uint32Array.from(show.keys());
+        if (cx) at = alongX(at, src.w, src.h, mapX.order, cx, false);
+        for (let i = 0; i < at.length; i++) if (mapY.order[i] < Math.abs(cy)) show[at[i]] = YELLOW;
+      }
+    }
+    put(c, show, src.w, src.h);
+  } else put(c, view === 'cost' ? joinCost(gray(px), w, h) : px, w, h);
+
+  const dw = (whole ? src.w : T.w) * scale, dh = (whole ? src.h : T.h) * scale;
+  c.style.width = dw + 'px'; c.style.height = dh + 'px';
+  $('pic').style.cssText = `width:${dw}px;height:${dh}px`;
+  $('ghost').style.cssText = `width:${src.w * scale}px;height:${src.h * scale}px`;
+  $('stage').style.height = Math.max(src.h, T.h) * scale + 'px';
+  // In the seams view the photo stays whole, so the grips move to the wanted size.
+  const ox = (view === 'seams' && mode === 'size' ? (src.w - T.w) * scale : 0), oy = (view === 'seams' && mode === 'size' ? (src.h - T.h) * scale : 0);
+  $('gx').style.right = $('gxy').style.right = ox - 22 + 'px';
+  $('gy').style.bottom = $('gxy').style.bottom = oy - 22 + 'px';
+
+  document.documentElement.style.setProperty('--stretch', clamp(T.w / src.w * 100, 50, 125) + '%');
+  const hero = $('tool'), top = $('stage').getBoundingClientRect().top - hero.getBoundingClientRect().top;
+  hero.style.setProperty('--split', Math.round(top + horizon * dh) + 'px');
+
+  if (document.activeElement !== $('w')) $('w').value = T.w;
+  if (document.activeElement !== $('h')) $('h').value = T.h;
+  for (const [id, v, m] of [['gx', T.w, src.w], ['gy', T.h, src.h]]) {
+    $(id).setAttribute('aria-valuenow', v); $(id).setAttribute('aria-valuetext', v + ' pixels');
+    $(id).setAttribute('aria-valuemin', Math.ceil(m * (1 - MOST))); $(id).setAttribute('aria-valuemax', Math.floor(m * WIDEST));
+  }
+  if (!busy) {
+    if (mode !== 'size') say(mode === 'keep' ? 'Paint what must not change.' : 'Paint what should disappear.');
+    else if (!ready) say('Finding seams for the new height');
+    else if (!cx && !cy) say(`${src.w} × ${src.h} px. Drag a yellow handle to resize.`);
+    else {
+      const part = (n, d) => n ? `${Math.abs(n)} ${d} seam${Math.abs(n) > 1 ? 's' : ''} ${n > 0 ? 'removed' : 'added'}` : '';
+      say(`${T.w} × ${T.h} px, from ${src.w} × ${src.h}. ${[part(cx, 'vertical'), part(cy, 'horizontal')].filter(Boolean).join(', ')}.`);
+    }
+    settle();
+  }
+  $('save').disabled = busy || !ready;
+}
+
+let settleT = 0;
+function settle() { clearTimeout(settleT); settleT = setTimeout(() => { if (!busy && out.ready) compare(); }, 90); }
+
+/* Height seams depend on the width chosen first, so they are searched again when the width changes. */
+let yT = 0, yBusy = 0;
+function wantY() {
+  if (busy || yBusy === T.w) return;
+  clearTimeout(yT);
+  yT = setTimeout(async () => {
+    if (busy || (mapY && mapY.key === T.w)) return;
+    const my = token, key = yBusy = T.w, cx = src.w - T.w, cut = a => cx ? alongX(a, src.w, src.h, mapX.order, cx, a === src.px) : a;
+    const r = await find({ rgba: bytes(cut(src.px)), mask: cut(mask), w: T.w, h: src.h, axis: 'y', count: Math.floor(src.h * MOST) });
+    yBusy = 0;
+    if (my !== token) return;
+    mapY = { ...r, key };
+    draw();
+  }, dragging ? 160 : 30);
+}
+
+/* ---------- searching for width seams, drawn as they are found ---------- */
+function clearOver() { const o = $('over'); o.width = src.w; o.height = src.h; o.style.width = '100%'; o.style.height = '100%'; return o.getContext('2d'); }
+function setBusy(b) { busy = b; $('tl').classList.toggle('busy', b); for (const e of document.querySelectorAll('.panel button:not(.shots button), .panel fieldset input, #play, #n')) if (e.id !== 'undo') e.disabled = b; $('undo').disabled = b || !undo.length; }
+
+async function search() {
+  const my = ++token;
+  startWorker(); setBusy(true); mapX = mapY = null; yBusy = 0; maskDirty = false;
+  paintAll();
+  const g = clearOver();
+  g.fillStyle = '#ffe500';
+  const r = await find({ rgba: bytes(src.px), mask, w: src.w, h: src.h, axis: 'x', count: Math.floor(src.w * MOST) }, s => {
+    if (my !== token) return;
+    for (let k = 0; k < s.n; k++) for (let y = 0; y < src.h; y++) g.fillRect(s.seams[k * src.h + y], y, 1, 1);
+    say(`Finding seams, ${Math.round(s.done / s.total * 100)}%`);
+  });
+  if (my !== token) return false;
+  mapX = r; setBusy(false); overlay();
+  $('n').max = r.found - 1; step(Math.min(+$('n').value, r.found - 1));
+  draw();
+  return true;
+}
+
+/* ---------- opening a photo ---------- */
+function fromImage(img, most) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, f = Math.min(1, most / Math.max(iw, ih));
+  const w = Math.max(16, Math.round(iw * f)), h = Math.max(16, Math.round(ih * f)), c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h);
+  return { w, h, px: new Uint32Array(g.getImageData(0, 0, w, h).data.buffer) };
+}
+/* Average colour of each row, then the split that separates top and bottom best. */
+function split({ px, w, h }) {
+  const rows = [[0, 0, 0]];
+  for (let y = 0; y < h; y++) {
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let x = 0; x < w; x += 4) { const p = px[y * w + x]; r += p & 255; g += p >> 8 & 255; b += p >> 16 & 255; n++; }
+    const l = rows[y]; rows.push([l[0] + r / n, l[1] + g / n, l[2] + b / n]);
+  }
+  const avg = (a, b) => [0, 1, 2].map(i => (rows[b][i] - rows[a][i]) / (b - a));
+  let best = -1, at = h >> 1;
+  for (let y = Math.ceil(h * .2); y < h * .85; y++) {
+    const a = avg(0, y), b = avg(y, h), d = a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0) * y * (h - y);
+    if (d > best) { best = d; at = y; }
+  }
+  return { at: at / h, top: avg(0, at), low: avg(at, h) };
+}
+function mood() {
+  const { at, top, low } = split(src);
+  horizon = level = at;
+  // Two thirds white keeps the page light, and dark text readable, whatever photo is open.
+  for (const [k, c] of [['top', top], ['low', low]])
+    document.documentElement.style.setProperty('--' + k, `rgb(${c.map(v => Math.round(v * .33 + 255 * .67))})`);
+}
+async function use(img, info) {
+  original = img; name = info.name; undo = [];
+  $('keep').textContent = info.keep; $('credit').textContent = info.credit ? `Photo: ${info.credit}` : '';
+  for (const b of $('shots').querySelectorAll('[data-i]')) b.setAttribute('aria-pressed', b.dataset.i === info.id);
+  const big = Math.max(img.naturalWidth, img.naturalHeight);
+  $('detailbox').hidden = big <= 1000;
+  await rework(+$('detail').value);
+}
+async function rework(most) {
+  src = fromImage(original, most); mask = new Uint8Array(src.w * src.h); undo = [];
+  T = { w: src.w, h: src.h }; $('n').value = 0; setMode('size', true);
+  mood(); fit();
+  if (await search()) playDemo();
+}
+/* After opening, narrow the photo once so that the effect is visible straight away. */
+function playDemo() {
+  const id = ++demo, a = src.w, b = Math.round(src.w * .62), t0 = performance.now();
+  if (calm) { T.w = b; return draw(); }
+  const tick = t => {
+    if (id !== demo || busy) return;
+    const f = clamp((t - t0) / 1500, 0, 1), e = f < .5 ? 4 * f ** 3 : 1 - (-2 * f + 2) ** 3 / 2;
+    T.w = Math.round(a + (b - a) * e); draw();
+    if (f < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+const load = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+async function sample(s) { use(await load(s.src), s); }
+async function openFile(f) {
+  if (!f) return;
+  if (!f.type.startsWith('image/')) return say('That file is not a photo. Open a JPG, PNG or WebP.');
+  const url = URL.createObjectURL(f);
+  try { await use(await load(url), { name: f.name.replace(/\.[^.]+$/, ''), keep: 'the subject' }); }
+  catch { say('This browser cannot read that photo. Save it as JPG or PNG and open it again.'); }
+}
+$('shots').insertAdjacentHTML('afterbegin', SAMPLES.map(s => `<button data-i="${s.id}" aria-label="${s.name}" title="${s.name}"><img src="${s.src}" alt=""></button>`).join(''));
+$('shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) sample(SAMPLES.find(s => s.id === b.dataset.i)); };
+$('open').onclick = () => $('file').click();
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('tl').classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('tl').classList.remove('drop'); });
+addEventListener('drop', e => { e.preventDefault(); $('tl').classList.remove('drop'); openFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...e.clipboardData.files][0]; if (f) openFile(f); });
+$('detail').onchange = e => rework(+e.target.value);
+
+/* ---------- resizing ---------- */
+function aim(w, h) {
+  demo++;
+  T.w = clamp(Math.round(w), Math.ceil(src.w * (1 - MOST)), Math.floor(src.w * WIDEST));
+  T.h = clamp(Math.round(h), Math.ceil(src.h * (1 - MOST)), Math.floor(src.h * WIDEST));
+  if (!dragging) fit();
+  draw();
+}
+let dragging = null;
+for (const [id, dx, dy] of [['gx', 1, 0], ['gy', 0, 1], ['gxy', 1, 1]]) {
+  const g = $(id);
+  g.onpointerdown = e => { if (busy) return; demo++; g.setPointerCapture(e.pointerId); dragging = { x: e.clientX, y: e.clientY, w: T.w, h: T.h }; };
+  g.onpointermove = e => { if (dragging) aim(Math.min(dragging.w + dx * (e.clientX - dragging.x) / scale, Math.max($('stage').clientWidth / scale, dragging.w)), dragging.h + dy * (e.clientY - dragging.y) / scale); };
+  g.onpointerup = g.onpointercancel = () => { if (dragging) { dragging = null; fit(); draw(); } };
+  g.onkeydown = e => {
+    const s = e.shiftKey ? 20 : 4, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key];
+    if (!m || busy) return;
+    e.preventDefault();
+    if (id === 'gx') aim(T.w + (m[0] || -m[1]), T.h);
+    else if (id === 'gy') aim(T.w, T.h + (m[1] || m[0]));
+    else aim(T.w + m[0], T.h + m[1]);
+  };
+}
+for (const id of ['w', 'h']) {
+  $(id).onchange = () => {
+    const v = parseInt($(id).value, 10);
+    if (v > 0) aim(id === 'w' ? v : T.w, id === 'h' ? v : T.h);
+    $('w').value = T.w; $('h').value = T.h;
+  };
+  $(id).onkeydown = e => { if (e.key === 'Enter') $(id).blur(); };
+}
+const SHAPES = [['1:1', 1], ['4:5', 4 / 5], ['3:2', 3 / 2], ['16:9', 16 / 9], ['9:16', 9 / 16]];
+$('shapes').innerHTML = SHAPES.map(([t], i) => `<button data-s="${i}" aria-label="Shape ${t}">${t}</button>`).join('');
+$('shapes').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  setMode('size');
+  const r = SHAPES[b.dataset.s][1];
+  let w = src.w, h = src.h;
+  if (w / h > r) w = h * r; else h = w / r;
+  const lw = src.w * (1 - MOST), lh = src.h * (1 - MOST);
+  if (w < lw) { w = lw; h = w / r; }
+  if (h < lh) { h = lh; w = h * r; }
+  if (!busy) aim(w, h); else { T = { w: Math.round(w), h: Math.round(h) }; }
+};
+$('reset').onclick = () => { setMode('size'); aim(src.w, src.h); };
+
+/* ---------- views and painting ---------- */
+const press = (box, k, v) => { for (const b of $(box).children) b.setAttribute('aria-pressed', b.dataset[k] === v); };
+$('views').onclick = e => { const b = e.target.closest('button'); if (!b) return; view = b.dataset.v; press('views', 'v', view); setMode('size'); draw(); };
+function setMode(m, quiet) {
+  mode = m; press('modes', 'm', m);
+  $('tl').classList.toggle('paint', m !== 'size');
+  $('paintbox').hidden = m === 'size';
+  $('apply').textContent = m === 'erase' ? 'Erase it' : 'Keep it';
+  $('painthint').textContent = m === 'erase' ? 'Cover the whole object, and its shadow too.' : 'Cover faces, text or anything that bends when you resize.';
+  if (quiet) return;
+  overlay();
+  if (m === 'size' && maskDirty) search(); else draw();
+}
+$('modes').onclick = e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); };
+function overlay() {
+  const g = clearOver();
+  if (mode === 'size' || !mask) return;
+  const o = new Uint32Array(mask.length);
+  for (let i = 0; i < o.length; i++) if (mask[i]) o[i] = mask[i] === 1 ? 0x99ffc02a : 0x99304bff;
+  g.putImageData(new ImageData(bytes(o), src.w, src.h), 0, 0);
+}
+let last = null;
+function dab(e) {
+  const b = $('over').getBoundingClientRect(), x = (e.clientX - b.left) / b.width * src.w, y = (e.clientY - b.top) / b.height * src.h;
+  const r = $('brush').value / 2 / scale, v = mode === 'keep' ? 1 : 2, from = last || [x, y], n = Math.ceil(Math.hypot(x - from[0], y - from[1]) / (r / 2)) || 1;
+  for (let k = 1; k <= n; k++) {
+    const cx = from[0] + (x - from[0]) * k / n, cy = from[1] + (y - from[1]) * k / n;
+    for (let j = Math.max(0, Math.ceil(cy - r)); j <= Math.min(src.h - 1, cy + r); j++) for (let i = Math.max(0, Math.ceil(cx - r)); i <= Math.min(src.w - 1, cx + r); i++)
+      if ((i - cx) ** 2 + (j - cy) ** 2 <= r * r) mask[j * src.w + i] = v;
+  }
+  last = [x, y]; maskDirty = true; overlay();
+}
+$('over').onpointerdown = e => { if (mode === 'size' || busy) return; $('over').setPointerCapture(e.pointerId); last = null; dab(e); };
+$('over').onpointermove = e => { if (last) dab(e); };
+$('over').onpointerup = $('over').onpointercancel = () => { last = null; };
+$('clear').onclick = () => { if (mask.some(Boolean)) maskDirty = true; mask.fill(0); overlay(); };
+$('apply').onclick = () => { if (mode === 'erase') erase(); else setMode('size'); };
+
+/* Remove seams through the painted area until it is gone, then add quiet seams back to restore the size. */
+async function erase() {
+  let x0 = src.w, x1 = -1, y0 = src.h, y1 = -1;
+  for (let y = 0, i = 0; y < src.h; y++) for (let x = 0; x < src.w; x++, i++) if (mask[i] === 2) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  if (x1 < 0) return say('Paint over something first.');
+  if ((x1 - x0) > src.w * .9 && (y1 - y0) > src.h * .9) return say('Too much is painted. Leave some of the photo to work with.');
+  const axis = x1 - x0 <= y1 - y0 || (y1 - y0) > src.h * .6 ? 'x' : 'y', along = axis === 'x' ? alongX : alongY;
+  const my = ++token;
+  undo.push({ src, mask: mask.slice() }); if (undo.length > 5) undo.shift();
+  startWorker(); setBusy(true); say('Erasing');
+  let { w, h, px } = src, m = mask;
+  const full = axis === 'x' ? w : h;
+  const cut = async (count, sign, untilErased) => {
+    const r = await find({ rgba: bytes(px), mask: m, w, h, axis, count, untilErased }, s => { if (my === token && !untilErased) say('Filling the gap'); });
+    if (my !== token) return false;
+    px = along(px, w, h, r.order, sign * r.found, true); m = along(m, w, h, r.order, sign * r.found, false);
+    if (axis === 'x') w -= sign * r.found; else h -= sign * r.found;
+    return true;
+  };
+  if (!await cut(full - 16, 1, true)) return;
+  for (let i = 0; i < m.length; i++) if (m[i] === 2) m[i] = 0;
+  for (let now; (now = axis === 'x' ? w : h) < full;) if (!await cut(Math.min(full - now, Math.max(1, now * .4 | 0)), -1, false)) return;
+  src = { w, h, px }; mask = m; setMode('size', true);
+  T = { w, h }; view = 'photo'; press('views', 'v', view); mood(); fit();
+  await search();
+}
+$('undo').onclick = () => { const u = undo.pop(); if (!u) return; src = u.src; mask = u.mask; T = { w: src.w, h: src.h }; mood(); setMode('erase', true); setBusy(false); search().then(ok => { if (ok) { maskDirty = false; overlay(); } }); };
+
+/* ---------- download ---------- */
+$('save').onclick = () => {
+  if (!out || !out.ready) return;
+  const c = document.createElement('canvas'); put(c, out.px, out.w, out.h);
+  c.toBlob(async blob => {
+    const filename = `${name.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${out.w}x${out.h}.png`;
+    try {
+      const d = window.claude && claude.use ? await claude.use('downloads') : null;
+      if (d) return void await d.save({ filename, data: blob });
+    } catch { return say('The photo was not saved.'); }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
+};
+
+/* ---------- comparison ---------- */
+function compare() {
+  const { w, h } = out, full = document.createElement('canvas'); put(full, src.px, src.w, src.h);
+  put($('wa'), out.px, w, h);
+  const plain = (c, crop) => {
+    c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+    if (!crop) return g.drawImage(full, 0, 0, w, h);
+    const s = Math.max(w / src.w, h / src.h), cw = w / s, ch = h / s;
+    g.drawImage(full, (src.w - cw) / 2, (src.h - ch) / 2, cw, ch, 0, 0, w, h);
+  };
+  plain($('sq'), false); plain($('cr'), true);
+  const b = $('wb'); b.width = w; b.height = h; b.getContext('2d').drawImage($(other === 'crop' ? 'cr' : 'sq'), 0, 0);
+  const room = $('wipe').parentElement.clientWidth - 40, z = Math.min(room / w, 520 / h, 1.6);
+  $('wa').style.width = $('ends').style.width = w * z + 'px';
+  $('cmptext').textContent = w === src.w && h === src.h ? 'All three are identical at the original size. Resize the photo above to see them part ways.' : `All of these are ${w} × ${h} px, made from the same ${src.w} × ${src.h} photo. Move the divider to compare.`;
+}
+$('at').oninput = e => $('wipe').style.setProperty('--at', e.target.value + '%');
+$('picks').onclick = e => { const b = e.target.closest('button'); if (!b) return; other = b.dataset.c; press('picks', 'c', other); $('other').textContent = other === 'crop' ? 'Cropped' : 'Squeezed'; compare(); };
+
+/* ---------- step through ---------- */
+function step(n) {
+  if (!mapX) return;
+  const { w, h } = src, px = alongX(src.px, w, h, mapX.order, n), nw = w - n, g = gray(px);
+  const ord = alongX(mapX.order, w, h, mapX.order, n), fat = Math.max(1, Math.round(w / 320));
+  const pics = [px === src.px ? px.slice() : px, joinCost(g, nw, h), runningTotal(g, nw, h)];
+  for (let y = 0; y < h; y++) {
+    const r = y * nw; let x = 0;
+    while (x < nw && ord[r + x] !== n) x++;
+    for (let i = Math.max(0, x - (fat >> 1)); i < Math.min(nw, x - (fat >> 1) + fat); i++) pics.forEach((p, k) => { p[r + i] = k ? RED : YELLOW; });
+  }
+  pics.forEach((p, i) => { const c = $('s' + (i + 1)); put(c, p, nw, h); c.style.width = nw / w * 100 + '%'; });
+  $('n').value = n;
+  $('pos').textContent = `Seam ${n + 1} of ${mapX.found}, photo is ${nw} px wide`;
+}
+let playing = 0;
+const stop = () => { cancelAnimationFrame(playing); playing = 0; $('play').textContent = 'Play'; };
+$('n').oninput = e => { stop(); step(+e.target.value); };
+$('play').onclick = () => {
+  if (playing) return stop();
+  if (+$('n').value >= mapX.found - 1) step(0);
+  $('play').textContent = 'Pause';
+  let then = performance.now();          // about ten seconds from first seam to last, whatever the photo size
+  const go = now => {
+    const n = +$('n').value + Math.max(1, Math.round((now - then) / 10000 * mapX.found));
+    then = now;
+    if (busy || n >= mapX.found) return stop();
+    step(n); playing = requestAnimationFrame(go);
+  };
+  playing = requestAnimationFrame(go);
+};
+
+const watch = new ResizeObserver(() => { if (src && !dragging) { fit(); draw(); } });
+watch.observe($('stage').parentElement);
+sample(SAMPLES[0]);
+}
+</script>
+</body>
+</html>
