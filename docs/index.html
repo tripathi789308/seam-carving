@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Seam Carving</title>
-<meta name="claude:search" content="A photo resizing tool that uses seam carving, also called content-aware scaling. Drag the edge of a photo to make it narrower, wider, shorter or taller while the subject keeps its shape. Paint areas to keep or erase, compare with squeezing and cropping, and step through the algorithm seam by seam.">
+<meta name="claude:search" content="A photo resizing tool that uses seam carving, also called content-aware scaling. Drag the edge of a photo to make it narrower, wider, shorter or taller while the subject keeps its shape. Paint areas to keep or erase, compare with squeezing and cropping, and step through the algorithm seam by seam, or watch the Python code fill its dynamic programming table on a small grid of pixels.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Resize photos in your browser without squashing or cropping the subject.">
 <style>
@@ -63,10 +63,10 @@ h1{font-size:clamp(30px,5vw,52px);font-stretch:var(--stretch);white-space:nowrap
 .brush{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}.hint{color:var(--mute);font-size:15px;line-height:1.4}
 #detail{min-height:44px;width:100%;border:1px solid var(--line);border-radius:4px;background:var(--paper);padding:0 10px}
 @media(max-width:900px){.tool{grid-template-columns:minmax(0,1fr)}.panel{margin-inline:-6px}}
-@media(max-width:560px){.hero nav{gap:0 18px}.hero nav a:first-child{width:100%}h1{font-size:clamp(25px,7.6vw,40px)}}
+@media(max-width:560px){.hero nav{gap:0 20px}.hero nav a:first-child{width:100%}h1{font-size:clamp(25px,7.6vw,40px)}}
 </style>
 <header class="hero" id="tool"><div class="wrap">
-  <nav aria-label="Main"><a href="#tool">Seam Carving</a><a href="#compare">Compare</a><a href="#how">How it works</a><a href="#python">Python version</a></nav>
+  <nav aria-label="Main"><a href="#tool">Seam Carving</a><a href="#compare">Compare</a><a href="#how">How it works</a><a href="#code">Code</a><a href="#python">Python</a></nav>
   <h1>Resize the photo,<br>keep <span id="keep">the camels</span></h1>
   <div class="tool busy" id="tl">
     <div>
@@ -155,7 +155,67 @@ h1{font-size:clamp(30px,5vw,52px);font-stretch:var(--stretch);white-space:nowrap
 </div></section>
 
 <style>
-#python .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px}
+#code .grid{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);gap:32px;margin-top:28px;align-items:start}
+#code pre{padding:14px 0;font-size:14px;line-height:1.62}.ln{display:block;padding:0 14px;border-left:5px solid transparent;min-width:max-content}
+.ln.near{background:#fff6b0}.ln.on{background:var(--seam);border-color:var(--ink)}
+.codehead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}.codehead b,.memhead b{font-size:19px}
+.mem{position:relative;background:var(--soft);overflow:hidden}
+.px{position:absolute;display:grid;place-items:center;font-size:clamp(13px,1.5vw,18px);font-weight:600;font-variant-numeric:tabular-nums;border:1px solid #fff;transition:transform .35s,opacity .25s}
+.px.now{outline:4px solid var(--ink);outline-offset:-4px;z-index:3}.px.look{outline:3px solid #e6003c;outline-offset:-3px;z-index:2}.px.path{background:var(--seam)!important;color:var(--ink)!important}
+.memhead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;margin-bottom:10px;min-height:44px;align-items:center}
+#say{min-height:4.8em;margin-top:12px;max-width:none}
+.dp{display:grid;grid-template-columns:repeat(4,auto) 1fr;gap:8px;align-items:center;margin-top:8px}
+#widths{display:flex;flex-wrap:wrap;gap:14px 10px;margin-top:22px;align-items:flex-end}#widths figure{margin:0;font-size:15px;color:var(--mute)}
+#widths canvas{display:block;height:54px;image-rendering:pixelated;margin-bottom:4px}#widths .on{color:var(--ink);font-weight:700}#widths .on canvas{outline:3px solid var(--seam)}
+@media(max-width:900px){#code .grid{grid-template-columns:minmax(0,1fr)}#code .show{order:-1}}
+@media(max-width:560px){.dp{grid-template-columns:1fr 1fr}.dp input{grid-column:1/-1}#code pre{font-size:13px}#widths canvas{height:49px}#widths{gap:10px}}
+</style>
+<section id="code"><div class="wrap">
+  <h2>Watch the code cut a seam</h2>
+  <p style="margin-top:12px">This is the dynamic programming behind the tool. It runs here on a patch of your photo shrunk to 10&nbsp;×&nbsp;7 pixels, so you can see every number it works with.</p>
+  <div class="grid">
+    <div>
+      <div class="codehead"><b>Python, with NumPy as np</b><button id="copy">Copy code</button></div>
+      <pre tabindex="0" aria-label="Code that removes one seam"><code id="src"><span class="ln">def remove_seam(photo):
+</span><span class="ln">    rows, cols = photo.shape
+</span><span class="ln" data-g="cost">    pad = np.pad(photo, ((0, 0), (1, 1)), mode="edge")
+</span><span class="ln" data-g="cost">    left, right = pad[:, :-2], pad[:, 2:]
+</span><span class="ln" data-g="cost">    cost = abs(right - left)
+</span><span class="ln">
+</span><span class="ln" data-g="first">    total = cost.copy()
+</span><span class="ln" data-g="first">    step = np.zeros((rows, cols), int)
+</span><span class="ln" data-g="cell">    for y in range(1, rows):
+</span><span class="ln" data-g="cell">        for x in range(cols):
+</span><span class="ln" data-g="cell">            above = photo[y - 1, x]
+</span><span class="ln" data-g="cell" data-b="0">            best = total[y - 1, x]
+</span><span class="ln" data-g="cell">            if x &gt; 0:
+</span><span class="ln" data-g="cell" data-b="-1">                c = total[y - 1, x - 1] + abs(above - left[y, x])
+</span><span class="ln" data-g="cell" data-b="-1">                if c &lt; best: best, step[y, x] = c, -1
+</span><span class="ln" data-g="cell">            if x &lt; cols - 1:
+</span><span class="ln" data-g="cell" data-b="1">                c = total[y - 1, x + 1] + abs(above - right[y, x])
+</span><span class="ln" data-g="cell" data-b="1">                if c &lt; best: best, step[y, x] = c, 1
+</span><span class="ln" data-g="cell" data-b="all">            total[y, x] = cost[y, x] + best
+</span><span class="ln">
+</span><span class="ln" data-g="min">    x = total[-1].argmin()
+</span><span class="ln">    out = np.empty((rows, cols - 1), int)
+</span><span class="ln" data-g="back">    for y in range(rows - 1, -1, -1):
+</span><span class="ln" data-g="back">        out[y] = np.delete(photo[y], x)
+</span><span class="ln" data-g="back">        x += step[y, x]
+</span><span class="ln" data-g="cut">    return out
+</span></code></pre>
+    </div>
+    <div class="show">
+      <div class="memhead"><b id="phase"></b><span class="hint" id="pass"></span></div>
+      <div class="mem" id="mem" role="img" aria-label="Grid of pixel values"></div>
+      <p id="say"></p>
+      <div class="dp"><button class="main" id="dplay">Play</button><button id="dback">Back</button><button id="dnext">Next step</button><button id="dcut">Finish seam</button><input type="range" id="dat" min="0" max="1" value="0" aria-label="Step"></div>
+      <div id="widths" role="img" aria-label="The patch after each seam"></div>
+    </div>
+  </div>
+</div></section>
+
+<style>
+#python{background:var(--soft)}#python pre{background:var(--paper)}#python .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px}
 #python p+p{margin-top:12px}#python a{color:inherit;text-underline-offset:3px}
 pre{margin:0;align-self:start;background:var(--soft);padding:18px;overflow-x:auto;font:15px/1.7 ui-monospace,Menlo,Consolas,monospace;border-radius:4px}
 footer{background:var(--low);color:var(--ink);padding-block:36px}footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;justify-content:space-between}
@@ -419,6 +479,7 @@ function mood() {
   // Two thirds white keeps the page light, and dark text readable, whatever photo is open.
   for (const [k, c] of [['top', top], ['low', low]])
     document.documentElement.style.setProperty('--' + k, `rgb(${c.map(v => Math.round(v * .33 + 255 * .67))})`);
+  patch();
 }
 async function use(img, info) {
   original = img; name = info.name; undo = [];
@@ -643,6 +704,152 @@ $('play').onclick = () => {
   };
   playing = requestAnimationFrame(go);
 };
+
+/* ---------- the dynamic programming, on a 10 x 7 patch ---------- */
+const COLS = 10, ROWS = 7, CUTS = 6;
+let passes = [], steps = [], cells = [], spot = 0, fresh = true, tint = null;
+/* Average a W x H part of the photo down to COLS x ROWS. most: samples per side of each square. */
+function shrink(bx, by, W, H, most) {
+  const { px, w } = src, out = new Uint32Array(COLS * ROWS), cw = W / COLS, ch = H / ROWS, nx = Math.min(most, Math.max(1, cw | 0)), ny = Math.min(most, Math.max(1, ch | 0));
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    let r = 0, g = 0, b = 0;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const p = px[(by + (y + (j + .5) / ny) * ch | 0) * w + (bx + (x + (i + .5) / nx) * cw | 0)]; r += p & 255; g += p >> 8 & 255; b += p >> 16 & 255; }
+    const n = nx * ny; out[y * COLS + x] = (255 << 24 | b / n << 16 | g / n << 8 | r / n) >>> 0;
+  }
+  return out;
+}
+const grid = a => Array.from({ length: ROWS }, (_, y) => Array.from({ length: COLS }, (_, x) => a[y * COLS + x]));
+/* Try parts of the photo and keep one with contrast whose first seam bends, clear of the edges. */
+function tiny() {
+  const { w, h } = src, full = Math.min(w, h * COLS / ROWS);
+  let best = -Infinity, box = [0, 0, full | 0, full * ROWS / COLS | 0];
+  for (const k of [.3, .45, .65]) {
+    const W = full * k | 0, H = W * ROWS / COLS | 0;
+    for (let y = 0; y + H <= h; y += Math.max(1, H / 5 | 0)) for (let x = 0; x + W <= w; x += Math.max(1, W / 6 | 0)) {
+      const g = grid(gray(shrink(x, y, W, H, 5))), p = onePass(g, g, COLS), v = g.flat(), mean = v.reduce((a, b) => a + b) / v.length;
+      const spread = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length);
+      const bends = p.seam.filter((c, i) => i && c !== p.seam[i - 1]).length, edge = p.seam.filter(c => c < 2 || c > COLS - 3).length;
+      const score = Math.min(bends, 4) * 12 - edge * 7 + Math.min(spread, 45);
+      if (score > best) { best = score; box = [x, y, W, H]; }
+    }
+  }
+  return { box, px: shrink(...box, 40) };
+}
+/* The same arithmetic as the Python beside it. ids holds each pixel's place in the first grid. */
+function onePass(photo, ids, cols) {
+  const at = (y, x) => photo[y][clamp(x, 0, cols - 1)];
+  const cost = photo.map((row, y) => row.map((_, x) => Math.abs(at(y, x + 1) - at(y, x - 1))));
+  const total = cost.map(r => r.slice()), step = cost.map(r => r.map(() => 0)), ways = cost.map(r => r.map(() => null));
+  for (let y = 1; y < ROWS; y++) for (let x = 0; x < cols; x++) {
+    const above = photo[y - 1][x], from = [x > 0 ? total[y - 1][x - 1] + Math.abs(above - at(y, x - 1)) : null, total[y - 1][x], x < cols - 1 ? total[y - 1][x + 1] + Math.abs(above - at(y, x + 1)) : null];
+    let best = from[1], s = 0;
+    if (from[0] !== null && from[0] < best) { best = from[0]; s = -1; }
+    if (from[2] !== null && from[2] < best) { best = from[2]; s = 1; }
+    total[y][x] = cost[y][x] + best; step[y][x] = s; ways[y][x] = from;
+  }
+  const seam = Array(ROWS);
+  let x = total[ROWS - 1].indexOf(Math.min(...total[ROWS - 1]));
+  for (let y = ROWS - 1; y >= 0; y--) { seam[y] = x; x += step[y][x]; }
+  return { photo, ids, cols, cost, total, step, ways, seam, top: Math.max(...total.flat(), 1), most: Math.max(...cost.flat(), 1) };
+}
+function patch() {
+  const { box, px } = tiny();
+  tint = px;
+  let photo = grid(gray(tint)), ids = grid([...tint.keys()]);
+  passes = []; steps = [];
+  for (let k = 0; k <= CUTS; k++) {
+    const p = onePass(photo, ids, COLS - k), add = (g, more) => steps.push({ p: k, g, ...more });
+    passes.push(p);
+    add('photo');
+    if (k === CUTS) break;
+    add('cost'); add('first');
+    for (let y = 1; y < ROWS; y++) for (let x = 0; x < p.cols; x++) add('cell', { y, x });
+    add('min');
+    for (let y = ROWS - 1; y >= 0; y--) add('back', { y });
+    add('cut');
+    photo = photo.map((r, y) => r.filter((_, x) => x !== p.seam[y])); ids = ids.map((r, y) => r.filter((_, x) => x !== p.seam[y]));
+  }
+  $('mem').textContent = ''; cells = [];
+  for (let i = 0; i < COLS * ROWS; i++) { const c = document.createElement('div'); c.className = 'px'; $('mem').append(c); cells.push(c); }
+  $('widths').textContent = '';
+  const real = document.createElement('figure'), rc = document.createElement('canvas'), rn = document.createElement('span'), all = document.createElement('canvas');
+  put(all, src.px, src.w, src.h);
+  rc.width = 200; rc.height = 140; rc.style.imageRendering = 'auto'; rc.getContext('2d').drawImage(all, ...box, 0, 0, 200, 140);
+  rn.textContent = 'In the photo'; real.append(rc, rn); $('widths').append(real);
+  for (const p of passes) {
+    const f = document.createElement('figure'), c = document.createElement('canvas'), n = document.createElement('span');
+    put(c, Uint32Array.from(p.ids.flat(), i => tint[i]), p.cols, ROWS); n.textContent = p.cols + ' wide';
+    f.append(c, n); $('widths').append(f);
+  }
+  $('dat').max = steps.length - 1;
+  halt(); fresh = true;
+  go(steps.findIndex(s => s.g === 'cell' && s.y === 4 && s.x === 4));   // open part way through, with numbers to look at
+}
+const css = p => `rgb(${p & 255},${p >> 8 & 255},${p >> 16 & 255})`;
+const HEAD = { photo: 'The pixels', cost: 'Join cost', first: 'Running total, first row', cell: 'Running total', min: 'Cheapest way down', back: 'Climbing back up', cut: 'Removing the seam' };
+const TELL = {
+  photo: (s, p) => s.p === CUTS ? `Done. ${CUTS} seams are gone and the patch is ${p.cols} pixels wide.` : s.p ? 'The gap has closed. The search starts again, because the neighbours have changed.' : 'A small patch of the photo, one square per pixel.',
+  cost: () => 'Each number is the difference in brightness between the pixel’s left and right neighbours. They would touch if this pixel went, so a low number is a join nobody notices.',
+  first: () => 'The top row has nothing above it, so its totals are just its costs.',
+  cell: (s, p) => {
+    const [a, b, c] = p.ways[s.y][s.x], own = p.cost[s.y][s.x], sum = p.total[s.y][s.x];
+    const ways = [a === null ? null : `${a} from up-left`, `${b} from above`, c === null ? null : `${c} from up-right`].filter(Boolean);
+    return `Row ${s.y + 1}, column ${s.x + 1}. A seam can reach this pixel for ${ways.slice(0, -1).join(', ')} or ${ways.at(-1)}. Take the cheapest and add this pixel’s own cost: ${sum - own} + ${own} = ${sum}.`;
+  },
+  min: (s, p) => `The smallest total on the bottom row is ${p.total[ROWS - 1][p.seam[ROWS - 1]]}. The cheapest seam in the whole patch ends here.`,
+  back: (s, p) => s.y ? `Row ${s.y + 1}: drop this pixel, then follow the step saved here, ${['up and left', 'straight up', 'up and right'][p.step[s.y][p.seam[s.y]] + 1]}.` : 'Row 1: the seam has reached the top.',
+  cut: () => 'The yellow pixels go, one from every row, and everything to their right moves over by one.',
+};
+function go(n) {
+  spot = clamp(n, 0, steps.length - 1);
+  const s = steps[spot], p = passes[s.p], size = $('mem').clientWidth / COLS, g = s.g, plain = g === 'photo' || g === 'cut', seen = new Set();
+  $('mem').style.height = size * ROWS + 'px';
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < p.cols; x++) {
+    const id = p.ids[y][x], c = cells[id]; seen.add(id);
+    const done = g === 'min' || g === 'back' || (g === 'first' && y === 0) || (g === 'cell' && (y < s.y || (y === s.y && x <= s.x)));
+    const v = done ? p.total[y][x] : p.cost[y][x], f = done ? Math.sqrt(v / p.top) : Math.sqrt(v / p.most) * .35;
+    let cls = 'px';
+    if (g === 'cell' && y === s.y && x === s.x) cls += ' now';
+    if (g === 'cell' && y === s.y - 1 && Math.abs(x - s.x) <= 1) cls += x === s.x + p.step[s.y][s.x] ? ' path' : ' look';
+    if (x === p.seam[y] && (g === 'cut' || (g === 'back' && y >= s.y) || (g === 'min' && y === ROWS - 1))) cls += ' path';
+    c.className = cls;
+    c.textContent = plain ? '' : v;
+    c.style.background = css(plain ? tint[id] : RAMP[f * 255 | 0]);
+    c.style.color = !plain && f > .52 ? '#fff' : '#15122b';
+    c.style.opacity = 1; c.style.width = c.style.height = size + 'px'; c.style.transform = `translate(${x * size}px,${y * size}px)`;
+  }
+  cells.forEach((c, i) => { if (!seen.has(i)) c.style.opacity = 0; });
+  // In the loop, the branch that won is marked strongly and the rest of the loop lightly.
+  const won = g === 'cell' ? String(p.step[s.y][s.x]) : '';
+  for (const l of $('src').children) { const here = l.dataset.g === g, on = here && (g !== 'cell' || l.dataset.b === won || l.dataset.b === 'all'); l.classList.toggle('on', on); l.classList.toggle('near', here && !on); }
+  $('phase').textContent = HEAD[g];
+  $('pass').textContent = s.p === CUTS ? `${COLS} pixels wide to ${p.cols}` : `Seam ${s.p + 1} of ${CUTS}, ${p.cols} pixels wide`;
+  $('say').textContent = TELL[g](s, p);
+  [...$('widths').children].slice(1).forEach((f, k) => { f.classList.toggle('on', k === s.p); f.firstChild.style.opacity = k <= s.p ? 1 : .22; });
+  $('dat').value = spot;
+  $('dback').disabled = !spot; $('dnext').disabled = $('dcut').disabled = spot === steps.length - 1;
+}
+/* Playing lingers on the first cells, then runs through the rest. */
+let running = 0;
+function halt() { clearTimeout(running); running = 0; $('dplay').textContent = 'Play'; }
+const wait = s => ({ photo: 1100, cost: s.p ? 900 : 3200, first: s.p ? 500 : 1800, cell: s.p ? 25 : s.y === 1 ? (s.x < 3 ? 1900 : 420) : 110, min: s.p ? 700 : 2000, back: s.p ? 130 : 480, cut: s.p ? 700 : 1500 })[s.g];
+const advance = () => { go(spot + 1); if (spot === steps.length - 1) return halt(); running = setTimeout(advance, wait(steps[spot])); };
+$('dplay').onclick = () => {
+  if (running) return halt();
+  if (fresh || spot === steps.length - 1) go(0);
+  fresh = false; $('dplay').textContent = 'Pause'; running = setTimeout(advance, wait(steps[spot]));
+};
+const jump = n => { halt(); fresh = false; go(n); };
+$('dback').onclick = () => jump(spot - 1);
+$('dnext').onclick = () => jump(spot + 1);
+$('dcut').onclick = () => { const n = steps.findIndex((s, i) => i > spot && s.g === 'photo'); jump(n < 0 ? steps.length - 1 : n); };
+$('dat').oninput = e => jump(+e.target.value);
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText('import numpy as np\n\n' + $('src').textContent); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Select to copy'; }
+  setTimeout(() => { $('copy').textContent = 'Copy code'; }, 1600);
+};
+const memWatch = new ResizeObserver(() => { if (steps.length) go(spot); });
+memWatch.observe($('mem').parentElement);
 
 const watch = new ResizeObserver(() => { if (src && !dragging) { fit(); draw(); } });
 watch.observe($('stage').parentElement);
